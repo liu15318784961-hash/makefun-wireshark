@@ -1,0 +1,68 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Why This Packet? — Wireshark Causality Ribbon prototype</title>
+<style>
+body{margin:0;font:13px/1.45 -apple-system,Segoe UI,Roboto,sans-serif;background:#1e2126;color:#d7dae0}
+header{padding:10px 14px;background:#262a31;border-bottom:1px solid #3a3f47;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+h1{font-size:15px;margin:0} .sub{color:#9aa3af}
+.filter{flex:1;min-width:220px;background:#15181c;border:1px solid #3a3f47;border-radius:4px;padding:5px 8px;font-family:ui-monospace,monospace;color:#8fd18f}
+button{background:#2f6fb2;color:#fff;border:0;border-radius:4px;padding:6px 12px;cursor:pointer}
+button.ghost{background:#3a3f47}
+table{width:100%;border-collapse:collapse;font-family:ui-monospace,monospace;font-size:12px}
+th{text-align:left;padding:6px 8px;background:#262a31;color:#9aa3af;position:sticky;top:0}
+td{padding:5px 8px;border-bottom:1px solid #2b2f36;white-space:nowrap}
+tr.pkt{cursor:pointer} tr.pkt:hover td{background:#2a2f38}
+tr.sel td{background:#23405e!important} tr.chain td{background:#2e3a2a}
+tr.dim{opacity:.28} .bad{color:#ff9c9c}.warn{color:#ffd27d}.ok{color:#8fd18f}
+.ribbon{background:#1a2b3d;border-left:4px solid #2f6fb2;padding:10px 14px;font-family:-apple-system,sans-serif;white-space:normal}
+.ribbon h3{margin:0 0 6px;font-size:13px;color:#9fd0ff}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+.card{background:#151f2b;border:1px solid #2c4258;border-radius:6px;padding:8px 10px}
+.card b{color:#ffd27d} code{color:#8fd18f}
+.hint{padding:8px 14px;color:#9aa3af}
+</style></head><body>
+<header><h1>Why This Packet?</h1><span class="sub">Wireshark packet list · Causality Ribbon prototype — click any packet (try #1048)</span>
+<span class="filter" id="filter">tcp.port == 443</span>
+<button id="isolate">Isolate chain</button><button class="ghost" id="copy">Copy evidence</button></header>
+<table><thead><tr><th></th><th>No.</th><th>Time</th><th>Source</th><th>Destination</th><th>Proto</th><th>Len</th><th>Info</th></tr></thead>
+<tbody id="rows"></tbody></table>
+<p class="hint">Press <b>Y</b> on a selected packet in real Wireshark. Here: click a row · ↑/↓ moves selection · Isolate chain filters to the causal subgraph only.</p>
+<script>
+const P=[
+[1041,"0.000","10.0.0.5","93.184.216.34","TCP",66,"443 → 51022 [SYN, ACK] Seq=0 Ack=1"],
+[1042,"0.021","10.0.0.5","93.184.216.34","TCP",1514,"51022 → 443 [PSH, ACK] Seq=1 Ack=1 Len=1460"],
+[1043,"0.022","10.0.0.5","93.184.216.34","TCP",1514,"51022 → 443 [PSH, ACK] Seq=1461 Ack=1 Len=1460"],
+[1044,"0.059","93.184.216.34","10.0.0.5","TCP",66,"443 → 51022 [ACK] Seq=1 Ack=1461  RTT 38ms"],
+[1045,"0.061","93.184.216.34","10.0.0.5","TCP",66,"443 → 51022 [ACK] Seq=1 Ack=1461  Dup ACK #1"],
+[1046,"0.063","93.184.216.34","10.0.0.5","TCP",66,"443 → 51022 [ACK] Seq=1 Ack=1461  Dup ACK #2"],
+[1047,"0.065","93.184.216.34","10.0.0.5","TCP",66,"443 → 51022 [ACK] Seq=1 Ack=1461  Dup ACK #3"],
+[1048,"0.273","10.0.0.5","93.184.216.34","TCP",1514,"[TCP Retransmission] Seq=1461 Len=1460"],
+[1049,"0.311","93.184.216.34","10.0.0.5","TCP",66,"443 → 51022 [ACK] Seq=1 Ack=2921"],
+[1050,"0.312","10.0.0.5","93.184.216.34","TLS",517,"Application Data, Len=463"],
+[1051,"0.350","93.184.216.34","10.0.0.5","TCP",66,"443 → 51022 [ACK] Seq=1 Ack=3384"],
+[1052,"0.351","93.184.216.34","10.0.0.5","TLS",1514,"Application Data, Len=1460"]];
+const R={1048:{chain:[1043,1044,1045,1046,1047,1048,1049],
+ cause:"<b>#1043</b> sent seq 1461–2920 → never ACKed. <b>#1044–1047</b> ACK stuck at 1461 (3 dup ACKs) → loss inferred, but fast-retransmit threshold raced the timer: this fired at <b>+212 ms = RTO</b>, not dup-ACK.",
+ diff:"<code>snd.una</code> still 1461 · <code>cwnd</code> 10→5 MSS (loss) · <code>ssthresh</code> 5 · RTO 212→424 ms (backoff)",
+ next:"ACK for 2921 expected ≤40 ms → <b class='ok'>#1049 arrived +38 ms ✓</b> — path recovered; loss was one segment, not an outage."}};
+function generic(p){return{chain:[p[0]],cause:"No anomaly: this packet is ACK-clocked by the previous segment in its flow.",diff:"Only seq/ack advanced; window, cwnd and RTT estimate unchanged.",next:"Next segment or ACK expected within one RTT (~38 ms)."}}
+let sel=1048,isolated=false;const rows=document.getElementById('rows');
+function render(){rows.innerHTML='';const r=R[sel]||generic(P.find(p=>p[0]===sel));
+ P.forEach(p=>{const tr=document.createElement('tr');tr.className='pkt'+(p[0]===sel?' sel':r.chain.includes(p[0])?' chain':'')+(isolated&&!r.chain.includes(p[0])?' dim':'');
+  tr.innerHTML=`<td>${p[0]===sel?'◉':'○'}</td><td>${p[0]}</td><td>${p[1]}</td><td>${p[2]}</td><td>${p[3]}</td><td>${p[4]}</td><td>${p[5]}</td><td class="${/Retrans/.test(p[6])?'bad':/Dup/.test(p[6])?'warn':''}">${p[6]}</td>`;
+  tr.onclick=()=>{sel=p[0];render()};rows.appendChild(tr);
+  if(p[0]===sel){const d=document.createElement('tr');d.innerHTML=`<td colspan="8" style="white-space:normal"><div class="ribbon">
+   <h3>◉ Why packet #${sel}? — causal chain of ${r.chain.length} packets (not the whole stream)</h3>
+   <div class="cols"><div class="card"><b>Caused by</b><br>${r.cause}</div>
+   <div class="card"><b>This packet changed</b><br>${r.diff}</div>
+   <div class="card"><b>Expect next</b><br>${r.next}</div></div></div></td>`;rows.appendChild(d)}});
+ document.getElementById('filter').textContent=isolated?`frame.number in {${r.chain.join(' ')}}`:'tcp.port == 443';
+ document.getElementById('isolate').textContent=isolated?'Restore filter':'Isolate chain';}
+document.getElementById('isolate').onclick=()=>{isolated=!isolated;render()};
+document.getElementById('copy').onclick=e=>{const r=R[sel]||generic(P.find(p=>p[0]===sel));
+ navigator.clipboard&&navigator.clipboard.writeText(`Packet #${sel}\nCause: ${r.cause.replace(/<[^>]+>/g,'')}\nChanged: ${r.diff.replace(/<[^>]+>/g,'')}\nNext: ${r.next.replace(/<[^>]+>/g,'')}\nFilter: frame.number in {${r.chain.join(' ')}}`);
+ e.target.textContent='Copied ✓';setTimeout(()=>e.target.textContent='Copy evidence',1200)};
+addEventListener('keydown',e=>{const i=P.findIndex(p=>p[0]===sel);
+ if(e.key==='ArrowDown'&&i<P.length-1){sel=P[i+1][0];render()} if(e.key==='ArrowUp'&&i>0){sel=P[i-1][0];render()}});
+render();
+</script></body></html>
