@@ -64,3 +64,9 @@ timing fit instead of guessing.
 `index.html` — a self-contained interactive mock: click packet #1048 (the
 retransmission) or any row, toggle **Isolate chain**, and copy the evidence
 summary. It demonstrates the exact interaction proposed above.
+
+![make.fun](https://make.fun/badge/u-bryanphan-one-packet-one-genius-upgrade-2ed9c040.svg)
+![rank](https://make.fun/badge/u-bryanphan-one-packet-one-genius-upgrade-2ed9c040/liu15318784961-hash/makefun-wireshark/rank.svg)
+![reward](https://make.fun/badge/u-bryanphan-one-packet-one-genius-upgrade-2ed9c040/liu15318784961-hash/makefun-wireshark/reward.svg)
+
+Bounty: https://make.fun/bounty/u-bryanphan-one-packet-one-genius-upgrade-2ed9c040
